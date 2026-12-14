@@ -2421,6 +2421,21 @@ std::vector<StmtPtr> ProcessStmts(const std::vector<StmtPtr>& stmts, SplitMode m
                           lane_stride, varying_lane_values);
 }
 
+bool UsesSubblockIndex(const StmtPtr& body) {
+  class SubblockIndexFinder : public IRVisitor {
+   public:
+    bool found = false;
+
+   protected:
+    void VisitExpr_(const CallPtr& call) override {
+      found |= IsOp(call, "tile.get_subblock_idx");
+      IRVisitor::VisitExpr_(call);
+    }
+  } finder;
+  if (body) finder.VisitStmt(body);
+  return finder.found;
+}
+
 SubblockInjectionResult InjectSubblockIdx(const FunctionPtr& func, bool is_aiv) {
   std::vector<StmtPtr> body_stmts;
   if (auto seq = std::dynamic_pointer_cast<const SeqStmts>(func->body_)) {

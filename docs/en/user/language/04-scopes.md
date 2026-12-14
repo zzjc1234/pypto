@@ -107,13 +107,13 @@ Raise it when the producing core should be able to run further ahead.
 reads the block index:
 
 ```python
-# Dispatch form — the body launches a kernel defined elsewhere. `self.kernel`
-# means this form needs @pl.program; from @pl.jit, use the loop form below.
+# Dispatch form — the body launches a kernel defined elsewhere.
 with pl.spmd(4):
     out = self.kernel(a, b, out)
 ```
 
-The loop form is the one a `@pl.jit` entry can write directly:
+A `@pl.jit` entry can dispatch a `@pl.jit.incore` helper by name. Use the loop
+form to write the kernel body inline:
 
 <!-- doctest: run -->
 ```python
@@ -144,6 +144,29 @@ rejected — every block would be doing identical work.
 When a hard `pl.system.syncall` is involved, size the launch from the device rather than
 from a literal: pass `pl.system.available_cluster_count()` (mixed or cube-only kernels) or
 `pl.system.available_aiv_count()` (vector-only), written inline at the call site.
+
+#### Physical roles in an A5 mixed task
+
+One mixed SPMD block maps to one cluster. Use `pl.tile.get_block_idx()` to select
+the cluster's work. In a mixed `CORE_GROUP`, `pl.tile.get_subblock_idx()` on the
+Vector side enables both physical AIV lanes. Branch on `0` for AIV0 and `1` for
+AIV1. The Cube side runs on AIC. You can write the body inline in a `pl.spmd`
+loop or dispatch a `@pl.jit.incore(level=pl.Level.CORE_GROUP)` helper once from
+`pl.spmd`. For a helper, write the Cube and Vector bodies in its AIC and AIV
+members.
+
+With a native unsplit Cube-to-Vector pipe, initialize the pipe before the
+branch. AIV0 pops and frees each full tile while AIV1 can run another pipeline.
+Reuse the same pipe in a later stage after its matching pop and free. Place
+`syncall` at a stage boundary that every selected participant reaches in the
+same order. `AIC` selects Cube, `AIV` selects both Vector lanes, and `MIX` selects
+all three roles. For a hard barrier, launch the full cluster grid with
+`sync_start=True`. For a soft barrier over `n` mixed blocks, pass `n`, `2*n`, or
+`3*n` participants respectively and a separate zeroed workspace per
+participant set.
+
+For manual event IDs and pipe ownership, see
+[Intra-block synchronization](../../dev/ir/12-intra-block-sync.md).
 
 ### Clusters and AIV lanes
 

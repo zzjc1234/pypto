@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "pypto/backend/ascend/ascend_cross_core_plan.h"
 #include "pypto/backend/ascend/ascend_target_spec.h"
 #include "pypto/backend/common/backend.h"
 #include "pypto/backend/common/backend_config.h"
@@ -43,6 +44,7 @@
 #include "pypto/ir/transforms/utils/mutable_copy.h"
 #include "pypto/ir/transforms/utils/op_predicates.h"
 #include "pypto/ir/transforms/utils/return_lineage_utils.h"
+#include "pypto/ir/transforms/utils/split_axis_utils.h"
 #include "pypto/ir/transforms/utils/transform_utils.h"
 #include "pypto/ir/transforms/utils/var_collectors.h"
 #include "pypto/ir/transforms/utils/wrapper_call_utils.h"
@@ -117,17 +119,24 @@ class NoSplitCrossCoreTransportCollector : public IRVisitor {
   bool uses_split_transport_ = false;
 };
 
-bool NeedsInferredNoSplitDualAivDispatch(const FunctionPtr& func) {
+bool NeedsInferredDualAivDispatch(const FunctionPtr& func) {
   if (!func || func->func_type_ != FunctionType::AIV || !pypto::backend::BackendConfig::IsConfigured()) {
     return false;
   }
   const auto* pass_context = PassContext::Current();
   const auto* backend = pass_context ? pass_context->GetBackend() : backend::BackendConfig::GetBackend();
-  const auto& abi = backend->RequireExtension<backend::AscendTargetSpec>().kernel_abi;
-  if (!abi.requires_no_split_dual_aiv_dispatch || func->GetAttr<bool>(kAttrDualAivDispatch, false) ||
-      func->HasAttr(kAttrExternalSource) || func->requires_runtime_binding_) {
+  if (func->GetAttr<bool>(kAttrDualAivDispatch, false) || func->HasAttr(kAttrExternalSource) ||
+      func->requires_runtime_binding_) {
     return false;
   }
+  // A native pipe with no split can move a full tile to AIV0 while AIV1
+  // executes a separate branch. The subblock query is the dispatch request;
+  // the pipe's split mode describes only how that pipe moves its data.
+  if (!backend->RequireExtension<backend::AscendCrossCoreSpec>().requires_gm_pipe_buffer) {
+    return split_axis::UsesSubblockIndex(func->body_);
+  }
+  const auto& abi = backend->RequireExtension<backend::AscendTargetSpec>().kernel_abi;
+  if (!abi.requires_no_split_dual_aiv_dispatch) return false;
   if (auto mode = func->GetSplitMode(); mode.has_value() && *mode != SplitMode::None) {
     return false;
   }
@@ -654,6 +663,7 @@ NormalizedGroups NormalizeHandWrittenGroupAbis(const ProgramPtr& program,
 
   std::unordered_set<std::string> used_names;
   std::unordered_map<std::string, FunctionPtr> replacements;
+  std::unordered_map<const Function*, bool> inferred_dual_dispatch;
   std::vector<FunctionPtr> adapters;
   CalleeOutputSummaries output_summaries;
   for (const auto& func : functions) used_names.insert(func->name_);
@@ -676,7 +686,10 @@ NormalizedGroups NormalizeHandWrittenGroupAbis(const ProgramPtr& program,
     const bool needs_abi_normalization =
         !IsCanonicalGroupMemberCall(aic.inner_call, aic.inner_callee, group) ||
         !IsCanonicalGroupMemberCall(aiv.inner_call, aiv.inner_callee, group);
-    const bool needs_dual_aiv_dispatch = NeedsInferredNoSplitDualAivDispatch(aiv.inner_callee);
+    // A peer can be reused by several Groups. Scan its body only once.
+    auto [dispatch, inserted] = inferred_dual_dispatch.try_emplace(aiv.inner_callee.get(), false);
+    if (inserted) dispatch->second = NeedsInferredDualAivDispatch(aiv.inner_callee);
+    const bool needs_dual_aiv_dispatch = dispatch->second;
     if (!needs_abi_normalization && !needs_dual_aiv_dispatch) continue;
 
     if (needs_abi_normalization) {

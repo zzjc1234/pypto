@@ -73,6 +73,11 @@ AIV 和 Group 的返回类型分别使用各自的参数映射。生成的 Group
 
 ### 手写 Group 的共享参数 ABI
 
+在 A5 上，读取 `tile.get_subblock_idx` 的 AIV 成员需要两个物理向量子核。
+展开 pass 会为降级后的 AIV 内核加上 `dual_aiv_dispatch` 标记，手写混合
+Group 同样适用。该标记在同一次运行时提交中启用两个 AIV 槽位。不分片的管道
+仍传输完整的 tile，由用户编写的分支决定由哪个子核接收。
+
 一次运行时 `MixedKernels` 提交会创建一个协同调度的 AIC/AIV task，其中所有
 active lane 共用同一份 `CoreTaskArgs` payload。因此，两个已编译 kernel wrapper
 必须按完全相同的 tensors-first 参数布局解包。由 mixed-kernel 拆分器生成的 Group

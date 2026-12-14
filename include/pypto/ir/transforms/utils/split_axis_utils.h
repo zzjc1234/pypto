@@ -258,6 +258,9 @@ struct SubblockInjectionResult {
  */
 SubblockInjectionResult InjectSubblockIdx(const FunctionPtr& func, bool is_aiv);
 
+/// Whether the body explicitly queries the physical AIV lane.
+bool UsesSubblockIndex(const StmtPtr& body);
+
 /**
  * @brief A tile.transpose that swaps the split axis on a non-singleton source.
  *

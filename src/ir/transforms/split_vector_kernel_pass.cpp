@@ -710,18 +710,7 @@ FunctionPtr ProcessNativeC2VInitialization(const FunctionPtr& func, const Progra
   cross_core_pipe::CollectCrossCorePipeMetadata(stmts, metadata);
   if (metadata.v2c.has_ops) return nullptr;
 
-  class SubblockControlFinder : public IRVisitor {
-   public:
-    bool found = false;
-
-   protected:
-    void VisitExpr_(const CallPtr& call) override {
-      if (IsOp(call, "tile.get_subblock_idx")) found = true;
-      IRVisitor::VisitExpr_(call);
-    }
-  } control;
-  control.VisitStmt(func->body_);
-  if (control.found) return nullptr;
+  if (split_axis::UsesSubblockIndex(func->body_)) return nullptr;
 
   auto returned = return_lineage::ReturnedParamIndices(func, program);
   CHECK_SPAN(returned.size() == func->return_types_.size(), func->span_)

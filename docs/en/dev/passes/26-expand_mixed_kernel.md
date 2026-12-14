@@ -81,6 +81,12 @@ matching printed variable names never establishes shape equality.
 
 ### Shared argument ABI for hand-written Groups
 
+On A5, an AIV member that reads `tile.get_subblock_idx` needs both physical
+Vector lanes. Expansion marks the lowered AIV kernel with
+`dual_aiv_dispatch`, including for a hand-written mixed Group. The marker
+activates both AIV slots in the same runtime submission. An unsplit pipe
+still carries a full tile, and the author's branch controls its consumer.
+
 One runtime `MixedKernels` submission creates a co-scheduled AIC/AIV task whose
 active lanes share one `CoreTaskArgs` payload. Consequently, the two compiled
 kernel wrappers must unpack the same tensors-first argument layout. This is

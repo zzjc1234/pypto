@@ -2964,7 +2964,10 @@ ExpandedKernel ExpandMixedFunction(const FunctionPtr& func, bool create_group, c
   auto [aiv_cloned_body, aiv_clone_map_unused] = DeepClone(aiv_body_stmt, aiv_map);
   (void)aiv_clone_map_unused;
   auto aiv_attrs = std::move(core_attrs);
-  if (needs_dual_aiv_dispatch) {
+  // On native-pipe targets the implicit no-split path normally launches
+  // only AIV0. Authored subblock control needs both physical lanes even
+  // when the pipe itself carries a single full tile.
+  if (needs_dual_aiv_dispatch || (!gm_pipe && split_axis::UsesSubblockIndex(aiv_cloned_body))) {
     aiv_attrs.erase(std::remove_if(aiv_attrs.begin(), aiv_attrs.end(),
                                    [](const auto& kv) { return kv.first == kAttrDualAivDispatch; }),
                     aiv_attrs.end());

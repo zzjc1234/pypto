@@ -105,7 +105,8 @@ for i in pl.spmd(4):
                           pl.load(b, [off, 0], [128, 128])), [off, 0], out)
 ```
 
-`@pl.jit` 入口能直接写的是循环形式：
+`@pl.jit` 入口可以按名称调度 `@pl.jit.incore` 辅助函数。要内联编写内核函数体，
+请使用循环形式：
 
 <!-- doctest: run -->
 ```python
@@ -133,6 +134,26 @@ torch.testing.assert_close(out, X + Y, rtol=1e-4, atol=1e-4)
 一个既不读 block 索引、也不派发 kernel 的 `with pl.spmd(n):` 体会被拒绝 —— 那样每个 block 都在做完全相同的工作。
 
 当涉及硬 `pl.system.syncall` 时，请按设备实际规模而非字面量来定启动规模：传 `pl.system.available_cluster_count()`（混合或纯 cube kernel）或 `pl.system.available_aiv_count()`（纯 vector kernel），并在调用点内联书写。
+
+#### A5 混合任务的物理核分工
+
+一个混合 SPMD block 对应一个核组。用 `pl.tile.get_block_idx()` 选择核组负责的
+工作。在混合 `CORE_GROUP` 中，向量侧调用 `pl.tile.get_subblock_idx()` 会启用
+两个物理 AIV 子核。返回 `0` 的子核为 AIV0，返回 `1` 的子核为 AIV1，可据此
+编写分支。矩阵计算侧在 AIC 上执行。可以在 `pl.spmd` 循环里内联编写，也可以
+从 `pl.spmd` 一次调度 `@pl.jit.incore(level=pl.Level.CORE_GROUP)` 辅助函数。
+采用辅助函数时，分别在它的 AIC 和 AIV 成员中编写矩阵与向量计算。
+
+采用原生、不分片的 Cube 到 Vector 管道时，在分支前初始化管道。AIV0
+取出并释放完整的 tile，AIV1 可以同时执行另一条流水线。对应的取出和释放操作
+完成后，下一阶段可以复用同一管道。参与核必须按同一顺序到达阶段间的
+`syncall`。`AIC` 选择矩阵核，`AIV` 选择两个向量子核，`MIX` 选择全部三个核。
+硬屏障要求启动全部核组并设置 `sync_start=True`。部分核组使用软屏障时，
+`n` 个混合 block 分别对应 `n`、`2*n`、`3*n` 个参与核，每组参与核使用独立
+且清零的工作区。
+
+手动事件编号和管道的资源归属见
+[块内同步](../../dev/ir/12-intra-block-sync.md)。
 
 ### Cluster 与 AIV lane
 
